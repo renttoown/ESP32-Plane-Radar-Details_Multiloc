@@ -60,15 +60,22 @@ Configure the radar from a browser using the General, Aircraft, Wi-Fi, and Statu
 
 ## Touchscreen & Button Controls
 
+### Main Radar Screen Controls
+
 | Gesture / Input | Screen | Action |
 | --- | --- | --- |
 | **Swipe Up / Down** | Radar | Cycle forward/backward through saved locations (up to 6) |
-| **Tap** | Radar | Open closest aircraft detail card |
 | **Hold Center / Upper Screen (0.6s)** or **Tap BOOT** | Radar | Cycle radar range (5 – 100 km) |
 | **Hold Bottom Bezel / City Label (5s)** | Radar | Clear saved Wi-Fi networks (keeps saved cities) & open setup portal |
 | **Hold BOOT Button (20s)** | Any | Full factory reset (clears Wi-Fi, saved cities, and units) |
+
+
+### Aircraft Detail Card
+| Gesture / Input | Screen | Action |
+| --- | --- | --- |
 | **Swipe Left / Right** | Aircraft Detail Card | Cycle through nearby aircraft sorted by distance |
 | **Tap** | Aircraft Detail Card | Return to radar view |
+
 
 ## Hardware
 
