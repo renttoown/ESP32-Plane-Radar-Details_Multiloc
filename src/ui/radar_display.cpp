@@ -9,6 +9,7 @@
 #include <Arduino.h>
 #include <esp32-hal-cpu.h>
 #include <lgfx/v1/lgfx_fonts.hpp>
+#include <WiFi.h>
 
 #include <algorithm>
 #include <cmath>
@@ -2269,42 +2270,89 @@ void drawGridBaseOriginal(Gfx& gfx) {
                  radar::kGridOuterRadius, s_cross_color);
 }
 
-// Curves the active location label along the outer bottom ring of the radar
+// Curves the active location label along the top-right arc (between N and E)
 void drawCurvedLocationLabel(int cx, int cy, int outer_radius) {
   const char* text = services::location::label();
   if (!text || text[0] == '\0') return;
   const size_t len = std::strlen(text);
 
-  // Place along radius 108 px (just inside the 119 px bezel, outside the 92 px outer ring)
-  const float r = static_cast<float>(outer_radius + 16);
-  const float step_deg = 5.0f;
+  const float r = static_cast<float>(outer_radius - 6);
+  const float step_deg = 4.2f;
   const float total_span = step_deg * static_cast<float>(len - 1);
 
   LGFX_Sprite glyph(s_draw);
-  glyph.setColorDepth(16);
-  glyph.createSprite(12, 12);
+  glyph.setColorDepth(s_draw->getColorDepth());
+  glyph.createSprite(14, 14);
   glyph.setTextDatum(MC_DATUM);
   glyph.setTextFont(1);
   glyph.setTextSize(1);
-  glyph.setTextColor(s_scale_label_color, radar::kColorBackground);
+  glyph.setTextColor(themePrimaryColor565(150), static_cast<uint16_t>(0x0000));
 
   char ch_buf[2] = {0, 0};
   for (size_t i = 0; i < len; ++i) {
     ch_buf[0] = text[i];
     if (ch_buf[0] == ' ') continue;
 
-    // Curve upright like a smile centered at 180 deg (bottom of dial)
-    const float offset = -total_span * 0.5f + static_cast<float>(i) * step_deg;
-    const float pos_deg = 180.0f - offset;
+    // Centered at 45 deg (halfway between N and E), reading left-to-right clockwise
+    const float pos_deg = 45.0f - total_span * 0.5f + static_cast<float>(i) * step_deg;
     const float rad = pos_deg * 0.0174532925f;
 
     const float x = static_cast<float>(cx) + r * std::sin(rad);
     const float y = static_cast<float>(cy) - r * std::cos(rad);
-    const float rot_deg = pos_deg - 180.0f;
+    const float rot_deg = pos_deg;
 
-    glyph.fillSprite(radar::kColorBackground);
-    glyph.drawString(ch_buf, 6, 6);
-    glyph.pushRotateZoom(s_draw, x, y, rot_deg, 1.0f, 1.0f, radar::kColorBackground);
+    glyph.fillSprite(static_cast<uint16_t>(0x0000));
+    glyph.drawString(ch_buf, 7, 7);
+    glyph.pushRotateZoom(s_draw, x, y, rot_deg, 1.0f, 1.0f, static_cast<uint16_t>(0x0000));
+  }
+  glyph.deleteSprite();
+}
+
+static char s_last_drawn_ip[20] = {};
+
+void currentIpString(char* out, size_t out_len) {
+  out[0] = '\0';
+  if (WiFi.status() != WL_CONNECTED) return;
+  const IPAddress ip = WiFi.localIP();
+  if (ip[0] == 0) return;
+  snprintf(out, out_len, "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+}
+
+// Curves the device's local IP address along the top-left arc (between W and N)
+void drawCurvedIpLabel(int cx, int cy, int outer_radius) {
+  char text[20];
+  currentIpString(text, sizeof(text));
+  snprintf(s_last_drawn_ip, sizeof(s_last_drawn_ip), "%s", text);
+  const size_t len = std::strlen(text);
+  if (len == 0) return;
+
+  const float r = static_cast<float>(outer_radius - 6);
+  const float step_deg = 4.2f;
+  const float total_span = step_deg * static_cast<float>(len - 1);
+
+  LGFX_Sprite glyph(s_draw);
+  glyph.setColorDepth(s_draw->getColorDepth());
+  glyph.createSprite(14, 14);
+  glyph.setTextDatum(MC_DATUM);
+  glyph.setTextFont(1);
+  glyph.setTextSize(1);
+  glyph.setTextColor(themePrimaryColor565(150), static_cast<uint16_t>(0x0000));
+
+  char ch_buf[2] = {0, 0};
+  for (size_t i = 0; i < len; ++i) {
+    ch_buf[0] = text[i];
+
+    // Centered at 315 deg (halfway between W and N), reading left-to-right clockwise
+    const float pos_deg = 315.0f - total_span * 0.5f + static_cast<float>(i) * step_deg;
+    const float rad = pos_deg * 0.0174532925f;
+
+    const float x = static_cast<float>(cx) + r * std::sin(rad);
+    const float y = static_cast<float>(cy) - r * std::cos(rad);
+    const float rot_deg = pos_deg;
+
+    glyph.fillSprite(static_cast<uint16_t>(0x0000));
+    glyph.drawString(ch_buf, 7, 7);
+    glyph.pushRotateZoom(s_draw, x, y, rot_deg, 1.0f, 1.0f, static_cast<uint16_t>(0x0000));
   }
   glyph.deleteSprite();
 }
@@ -2326,6 +2374,8 @@ void drawGridDynamicOverlay(Gfx& gfx) {
                  radar::kGridOuterRadius);
   drawCurvedLocationLabel(radar::kCenterX, radar::kCenterY,
                           radar::kGridOuterRadius);
+  drawCurvedIpLabel(radar::kCenterX, radar::kCenterY,
+                    radar::kGridOuterRadius);
   gfx.setTextDatum(textdatum_t::top_left);
 }
 
@@ -2414,9 +2464,13 @@ void renderFrame(bool force) {
   const bool countdown_changed = countdown_active != s_last_countdown_active;
   s_last_countdown_active = countdown_active;
 
+  char live_ip[20];
+  currentIpString(live_ip, sizeof(live_ip));
+  const bool ip_changed = std::strcmp(live_ip, s_last_drawn_ip) != 0;
+
   // After the final aircraft and trail have disappeared, draw one last clean
   // frame, then leave the unchanged radar idle until something changes.
-  if (!force && !s_scene_dirty && !scene_dynamic &&
+  if (!force && !s_scene_dirty && !scene_dynamic && !ip_changed &&
       !s_last_scene_dynamic && !countdown_active && !countdown_changed) {
     if (!s_empty_idle_skipped) {
       s_empty_idle_skipped = true;

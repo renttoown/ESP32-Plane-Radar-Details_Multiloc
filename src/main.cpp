@@ -27,12 +27,14 @@
 #include "ui/radar_display.h"
 #include "ui/radar_range.h"
 #include "ui/status_screens.h"
+#include "services/airport_db.h"
 
 namespace {
 
 enum class ScreenView {
   kRadar,
-  kPlaneDetail
+  kPlaneDetail,
+  kAirportFreqs
 };
 
 struct SortedPlane {
@@ -84,6 +86,9 @@ portMUX_TYPE g_route_mux = portMUX_INITIALIZER_UNLOCKED;
 char g_pending_route_callsign[10] = {0};
 std::atomic<bool> g_route_updated_flag{false};
 std::atomic<bool> g_force_immediate_fetch{false};
+bool g_location_loading = false;
+unsigned long g_location_load_start_ms = 0;
+unsigned long g_location_prev_adsb_ms = 0;
 
 ScreenView g_current_view = ScreenView::kRadar;
 int g_selected_plane_idx = 0;
@@ -413,6 +418,64 @@ void drawSelectedPlaneCard(bool full_clear) {
   tft.endWrite();
 }
 
+void drawAirportFrequenciesCard() {
+  const uint16_t kBgColor = tft.color565(8, 18, 36);
+  const uint16_t kRingColor = tft.color565(30, 90, 70);
+  const uint16_t kAccentColor = tft.color565(0, 220, 180);
+
+  tft.startWrite();
+  tft.fillScreen(kBgColor);
+  tft.drawCircle(120, 120, 117, kRingColor);
+  tft.drawCircle(120, 120, 118, kRingColor);
+
+  services::airport_db::AirportInfo ap = {};
+  if (!services::airport_db::findNearest(services::location::lat(),
+                                         services::location::lon(),
+                                         15.0f, &ap)) {
+    drawCenteredLine("No Airport < 15km", 108, 2, 1, TFT_WHITE, kBgColor, 170);
+    drawCenteredLine("Tap to return", 142, 1, 1, TFT_LIGHTGREY, kBgColor, 120);
+    tft.endWrite();
+    return;
+  }
+
+  services::airport_db::AirportFreq freqs[5];
+  const size_t total = services::airport_db::getFrequencies(ap, freqs, 5);
+
+  char header[28];
+  if (ap.iata[0] != '\0') {
+    snprintf(header, sizeof(header), "%s (%s)  %.1fkm", ap.ident, ap.iata, ap.distance_km);
+  } else {
+    snprintf(header, sizeof(header), "%s  %.1fkm", ap.ident, ap.distance_km);
+  }
+  drawCenteredLine(header, 28, 1, 1, kAccentColor, kBgColor, 140);
+  drawCenteredLine(ap.label, 44, 2, 1, TFT_WHITE, kBgColor, 165);
+  tft.drawFastHLine(34, 57, 172, kRingColor);
+
+  if (total == 0) {
+    drawCenteredLine("No frequencies listed", 115, 1, 1, TFT_LIGHTGREY, kBgColor, 160);
+    drawCenteredLine("Tap to return", 190, 1, 1, TFT_LIGHTGREY, kBgColor, 130);
+    tft.endWrite();
+    return;
+  } else {
+    int y = 74;
+    for (size_t i = 0; i < total; ++i) {
+      char line[32];
+      const unsigned long whole = freqs[i].freq_khz / 1000u;
+      const unsigned long frac = freqs[i].freq_khz % 1000u;
+      snprintf(line, sizeof(line), "%-4s  %3lu.%03lu MHz", freqs[i].type_label, whole, frac);
+      const uint16_t color = (std::strcmp(freqs[i].type_label, "TWR") == 0)
+                                 ? TFT_GREENYELLOW
+                                 : (std::strcmp(freqs[i].type_label, "ATIS") == 0 ? TFT_CYAN : TFT_WHITE);
+      drawCenteredLine(line, y, 1, 1, color, kBgColor, 175);
+      y += 19;
+    }
+  }
+
+  tft.drawFastHLine(46, 174, 148, kRingColor);
+  drawCenteredLine("Tap to return", 191, 1, 1, TFT_LIGHTGREY, kBgColor, 130);
+  tft.endWrite();
+}
+
 void showRadarIfConnected() {
   if (WiFi.status() != WL_CONNECTED) {
     g_radar_visible = false;
@@ -524,6 +587,10 @@ void handleTouchGestures() {
                         services::location::label(),
                         services::location::lat(),
                         services::location::lon());
+          services::adsb::clear();
+          g_location_prev_adsb_ms = services::adsb::lastUpdateMs();
+          g_location_load_start_ms = millis();
+          g_location_loading = true;
           g_force_immediate_fetch.store(true, std::memory_order_release);
           ui::radarDisplayInvalidateSlowLayer();
           ui::radarDisplayDraw();
@@ -544,16 +611,25 @@ void handleTouchGestures() {
           g_last_redraw_ms = millis();
         }
       } else {
-        // Tap: switch between Radar and Closest Plane Detail Card
+        // Tap handling
         if (g_current_view == ScreenView::kRadar) {
-          refreshSortedPlanes();
-          if (g_sorted_count > 0) {
-            g_selected_plane_idx = 0;
-            g_current_view = ScreenView::kPlaneDetail;
-            drawSelectedPlaneCard(true);
+          if (g_touch_start_y >= kBottomBezelTouchMinY) {
+            // Quick tap on bottom bezel / city name -> Airport Frequencies card
+            g_current_view = ScreenView::kAirportFreqs;
+            drawAirportFrequenciesCard();
             g_last_redraw_ms = millis();
+          } else {
+            // Tap main radar -> Closest aircraft detail card
+            refreshSortedPlanes();
+            if (g_sorted_count > 0) {
+              g_selected_plane_idx = 0;
+              g_current_view = ScreenView::kPlaneDetail;
+              drawSelectedPlaneCard(true);
+              g_last_redraw_ms = millis();
+            }
           }
         } else {
+          // Tap on Plane Detail or Airport Frequencies card -> return to Radar
           g_current_view = ScreenView::kRadar;
           ui::radarDisplayInvalidateSlowLayer();
           ui::radarDisplayDraw();
@@ -709,10 +785,25 @@ void loop() {
         const uint32_t interval_ms = ui::radar::redrawIntervalMs();
         const uint32_t frame_started = millis();
         ui::radarDisplayRefreshAircraft();
+        if (g_location_loading) {
+          if (services::adsb::lastUpdateMs() != g_location_prev_adsb_ms) {
+            g_location_loading = false;
+            ui::radarDisplayInvalidateSlowLayer();
+            ui::radarDisplayDraw();
+          } else {
+            const unsigned long elapsed_s = (millis() - g_location_load_start_ms) / 1000UL;
+            char load_banner[32];
+            snprintf(load_banner, sizeof(load_banner), "Loading %s... %lus",
+                     services::location::label(), elapsed_s + 1UL);
+            tft.startWrite();
+            drawCenteredLine(load_banner, 188, 1, 1, TFT_CYAN, TFT_BLACK, 150);
+            tft.endWrite();
+          }
+        }
         const uint32_t elapsed = millis() - frame_started;
         g_last_redraw_ms = elapsed >= interval_ms ? millis() : frame_started;
       }
-    } else {
+    } else if (g_current_view == ScreenView::kPlaneDetail) {
       const unsigned long latest_adsb = services::adsb::lastUpdateMs();
       if ((latest_adsb != g_last_detail_adsb_ms ||
            g_route_updated_flag.load(std::memory_order_acquire)) &&

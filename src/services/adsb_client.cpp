@@ -425,6 +425,16 @@ void fillTagFields(Aircraft* ac, const JsonObject& plane) {
 
 }  // namespace
 
+void clear() {
+  if (s_mutex != nullptr) {
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+  }
+  s_aircraft_count = 0;
+  if (s_mutex != nullptr) {
+    xSemaphoreGive(s_mutex);
+  }
+}
+
 void init() {
   Serial.printf("ADSB TLS backend: BearSSL (RX=%dB TX=%dB, %s)\r\n",
                 kBearSslReceiveBufferBytes, kBearSslTransmitBufferBytes,
