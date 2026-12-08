@@ -67,8 +67,8 @@ Configure the radar from a browser using the General, Aircraft, Wi-Fi, and Statu
 | --- | --- | --- |
 | **Swipe Up / Down** | Radar | Cycle forward/backward through saved locations (up to 6) |
 | **Hold Center / Upper Screen (0.6s)** or **Tap BOOT** | Radar | Cycle radar range (5 – 100 km) |
-| **Tap Center | Radar | Go to Aircraft Detail Cards |
-| **Tap Bottom Bezel (at the South marker) | Radar | Show airport frequency list |
+| **Tap Center** | Radar | Go to Aircraft Detail Cards |
+| **Tap Bottom Bezel (at the South marker)** | Radar | Show airport frequency list |
 | **Hold Bottom Bezel / City Label (5s)** | Radar | Clear saved Wi-Fi networks (keeps saved cities) & open setup portal |
 | **Hold BOOT Button (20s)** | Any | Full factory reset (clears Wi-Fi, saved cities, and units) |
 
