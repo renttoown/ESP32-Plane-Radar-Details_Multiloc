@@ -1,209 +1,115 @@
-# Plane Radar
+# Plane Radar — Touchscreen, Multi-Location & Multi-Wi-Fi ESP32-C3 Fork
 
-<img width="800" height="450" alt="plane-radar" src="https://github.com/user-attachments/assets/716d0992-dab8-47ba-8f1a-2aec7f607419" />
+A customized fork of [xztraz/ESP32-Plane-Radar-2424S012-Enhanced](https://github.com/xztraz/ESP32-Plane-Radar-2424S012-Enhanced) (originally based on [MatixYo/ESP32-Plane-Radar](https://github.com/MatixYo/ESP32-Plane-Radar)), extended for the **ESP32-2424S012 capacitive touch** board (ESP32-C3 + 1.28-inch 240 × 240 GC9A01 round LCD + CST816S touch controller).
 
-**3D printed case (STL + assembly):** [MakerWorld](https://makerworld.com/en/models/2872376-esp32-plane-radar-live-ads-b-on-a-round-display#profileId-3207083) · **Firmware:** [Releases](https://github.com/MatixYo/ESP32-Plane-Radar/releases)
+This is an independently customized firmware branch, **not an official release** of either upstream project. All upstream credits and MIT license terms remain intact.
 
-Firmware for an **ESP32-C3 Super Mini** and a **1.28″ round GC9A01** display (240×240). Shows a circular **ADS-B radar** around your configured location, with **WiFiManager** for first-time setup.
+## What's Added in This Fork
 
-## What it does
+- **Multi-Location Presets (Up to 6 Cities):** Save up to 6 named locations (label, latitude, and longitude) in persistent NVS flash via the **General** web configuration page, with a radio selector to choose the active city on boot.
+- **Vertical Swipe Location Switching:** Swipe **up** or **down** on the round radar screen to cycle through saved locations on the fly, triggering an immediate ADS-B feed refresh without waiting for the 5-second polling interval.
+- **Curved Bezel Location Label:** Displays the active city name curved along the bottom edge of the circular radar bezel.
+- **Multi-Wi-Fi Storage & Smart Auto-Connect (Up to 5 Networks):** Automatically stores up to 5 Wi-Fi networks in NVS flash (`SSID` + password). On boot or reconnect, the board scans nearby networks and connects to the strongest saved network in range (home, office, or mobile hotspot), and lets you view or forget saved networks from the **Wi-Fi** web page.
+- **Touchscreen Wi-Fi Reset Gesture:** Press and hold the bottom bezel area (over the city label) on the radar screen for **5 seconds** to trigger a live countdown (`Wi-Fi Reset in 5s...`), wipe stored Wi-Fi credentials (while keeping your 6 saved radar locations intact), and reboot into the `PlaneRadar-Setup` captive portal—no need to reach the physical **BOOT** button on the back.
+- **Interactive Aircraft Detail Cards & Live Route Lookup:**
+  - **Tap** the radar screen to open a full-screen detail card for the closest aircraft, sorted by distance.
+  - **Swipe left or right** on the detail card to cycle through all tracked aircraft in range; **tap** again to return to the radar.
+  - **Long-press** on the main radar area (above the bottom bezel) or tap the physical **BOOT** button to cycle radar range presets.
+  - Automatically queries [api.adsbdb.com](https://www.adsbdb.com/) in the background (with an in-memory 16-slot LRU cache) to display **origin → destination** IATA/ICAO airport codes and airline names alongside registration, aircraft type, distance, bearing, altitude (ft/m), ground speed, and heading.
 
-1. **Wi‑Fi setup** (if needed) — captive portal on AP **`PlaneRadar-Setup`**
-2. **Radar** — live aircraft from [adsb.fi](https://opendata.adsb.fi/) on a sonar-style grid
+## Pictures
 
-After Wi‑Fi is saved, the device reconnects automatically; the radar runs in the main loop with periodic ADS-B updates (~5 s).
+<img src="docs/images/radar-running.jpg" alt="Plane Radar running on the ESP32-2424S012 round display" width="480">
 
-## Controls (BOOT, GPIO 9, active LOW)
+### Background colors
 
-| Action | Effect |
-|--------|--------|
-| **Short tap** | Cycle range preset (5 → 10 → 15 → 25 km); saved to flash |
-| **Hold 3 s** | Clear Wi‑Fi, location, and units; reboot into setup portal |
+![Classic PPI background color previews](docs/images/classic-ppi-colors.png)
 
-During setup you can also hold BOOT at power-on to force a credential reset (same as the long press).
+### Radar patterns
 
-## Wi‑Fi setup portal
+![Six radar background pattern previews](docs/images/radar-patterns.png)
 
-**First-time setup** (no saved Wi‑Fi):
+### Web control interface
 
-1. Connect to **`PlaneRadar-Setup`**
-2. Open **`http://plane-radar.local`** (preferred) or **`http://192.168.4.1`** — both are shown on the yellow setup screen; captive portal may open automatically
-3. Set home Wi‑Fi, then save
+Configure the radar from a browser using the General, Aircraft, Wi-Fi, and Status pages.
 
-**Reconfigure anytime** (after the device is on your network):
+<table>
+  <tr>
+    <td valign="top"><img src="docs/images/controlexample1.JPG" alt="Radar web control interface — screenshot 1"></td>
+    <td valign="top"><img src="docs/images/controlexample2a.JPG" alt="Radar web control interface — screenshot 2, part A"></td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="docs/images/controlexample2b.JPG" alt="Radar web control interface — screenshot 2, part B"></td>
+    <td valign="top"><img src="docs/images/controlexample2c.JPG" alt="Radar web control interface — screenshot 2, part C"></td>
+  </tr>
+</table>
 
-1. Open **`http://plane-radar.local`** or **`http://<device-ip>`** (e.g. from your router or serial log at boot)
-2. Change Wi‑Fi, location, units, or runway overlay; save
+## Features
 
-The same portal runs on the setup AP and on the device’s LAN IP while connected to Wi‑Fi. mDNS hostname is `plane-radar` → **plane-radar.local** (`kPortalHostname` in `config.h`). Some clients resolve `.local` slowly; use the IP if needed.
+- Live aircraft positions from [adsb.fi](https://adsb.fi/) approximately every 5 seconds via BearSSL HTTPS, plus on-demand flight route lookups from [adsbdb.com](https://www.adsbdb.com/).
+- Up to 6 saved location presets with on-device vertical swipe cycling and curved bottom-bezel label rendering.
+- Up to 5 saved Wi-Fi networks with RSSI-ranked auto-connect on boot, web management, and a 5-second bottom-bezel touch reset gesture.
+- Tap-to-inspect aircraft detail view with horizontal swipe navigation across nearby traffic.
+- Six pre-rendered, antialiased radar grid styles: Original, Classic PPI with bearing ticks, Minimal, Polar, Dashed and Super Minimal.
+- Selectable green, red, amber, cyan, violet or white radar backgrounds. A brightness map is recolored with a small lookup table; only **one RGB332 framebuffer** is used.
+- Anti-aliased aircraft symbols, helicopter rings, screen-edge bearing dots, smooth historical phosphor trails, configurable trail fade curves, and adjustable additive position dots.
+- Newly appearing aircraft fade in over **2 seconds**; missing aircraft symbols fade out over **12 seconds** from the first successful feed update that omits them. Symbols add light rather than painting dark pixels over the grid. Labels appear/disappear instantly.
+- Aircraft-specific watchlist with custom names in addition to normal labels, priority colors, adaptive label placement, and a global label-brightness control.
+- Airport runways, multiple range presets (5, 10, 15, 25, 50, 75, 100 km on the **third of four rings**), kilometres/miles, metric/imperial altitude, diagnostics and on-device web configuration.
+- CPU fixed at 160 MHz, display SPI configured at 80 MHz, Wi-Fi TX limited to **8.5 dBm** for stability, Wi-Fi sleep disabled.
 
-**Custom fields** (stored in NVS):
+## Touchscreen & Button Controls
 
-| Field | Purpose |
-|-------|---------|
-| **Latitude / Longitude** | Radar center and ADS-B query position (defaults in `config.h` until set) |
-| **Display distances in miles** | Ring scale label in **mi** instead of **km** (e.g. `6mi` vs `10km`) |
-| **Show airport runways** | Major-airport runway overlay on the radar (off to hide) |
+| Gesture / Input | Screen | Action |
+| --- | --- | --- |
+| **Swipe Up / Down** | Radar | Cycle forward/backward through saved locations (up to 6) |
+| **Tap** | Radar | Open closest aircraft detail card |
+| **Hold Center / Upper Screen (0.6s)** or **Tap BOOT** | Radar | Cycle radar range (5 – 100 km) |
+| **Hold Bottom Bezel / City Label (5s)** | Radar | Clear saved Wi-Fi networks (keeps saved cities) & open setup portal |
+| **Hold BOOT Button (20s)** | Any | Full factory reset (clears Wi-Fi, saved cities, and units) |
+| **Swipe Left / Right** | Aircraft Detail Card | Cycle through nearby aircraft sorted by distance |
+| **Tap** | Aircraft Detail Card | Return to radar view |
 
-After a reset, the device reboots and shows the setup screen immediately (no “Connecting” loop on stale credentials).
+## Hardware
 
-## Radar display
+<img src="docs/images/esp32-2424s012-hardware.jpg" alt="ESP32-2424S012 hardware, front and back with BOOT and RESET buttons and antennas" width="600">
 
-### Grid
+**Target:** ESP32-2424S012 module with built-in 240 × 240 GC9A01 display and CST816S capacitive touch controller (also runs on the non-touch ESP32-2424S012 variant using the BOOT button and web portal).
 
-- Dark blue background, subdued green rings and crosshairs
-- White **N / S / E / W** at the bezel; range label on the **east** spoke (ring 3 = ¾ of outer radius)
-- White center dot
+Current firmware pin assignment from `include/config.h`:
 
-Layout and colors: `include/ui/radar_theme.h`.
+| Function | ESP32-C3 GPIO |
+| --- | --- |
+| LCD CS | 10 |
+| LCD DC | 2 |
+| LCD MOSI | 7 |
+| LCD SCLK | 6 |
+| LCD reset | -1 (not connected) |
+| BOOT button | 9 |
 
-### Range presets
+Use a stable USB-C power supply. Wi-Fi transmit power is intentionally reduced; do not raise it blindly on this board.
 
-| Ring 3 label | Outer radius (aircraft scale) |
-|------------|-------------------------------|
-| 5 km / 3 mi | ~6.7 km |
-| 10 km / 6 mi | ~13.3 km (default) |
-| 15 km / 9 mi | ~20 km |
-| 25 km / 16 mi | ~33.3 km |
+## Upstream v2.0.1 Foundation
 
-Preset and miles/km choice persist across reboot (`planeradar` NVS namespace).
+- **Web reliability:** Independent port-80 radar server; on-demand Wi-Fi manager on port 81. Cooperative `/health` HTTP checks require a real HTTP 200 response and expected body, and rebuild the HTTP server after three consecutive failures (120-second cooldown). Wi-Fi and ADS-B tasks remain running. A local health test does **not** guarantee remote LAN reachability.
+- **Overnight ADS-B resilience:** Valid empty feeds are normal; malformed/missing aircraft arrays do not replace the last good feed. Empty-screen rendering wakes when new aircraft arrive. Readable serial diagnostics help distinguish empty airspace from broken HTTP/TLS requests.
+- **Trail dots:** Separate anti-aliased, saturating-additive position markers at recorded fixes. Aircraft page sliders control dot spacing (every 1–8 stored samples, default 3) and diameter (2–7 px, default 4.5). Fixed-point rendering; no extra position-history buffer. `Show trail dots` toggles markers.
+- **Status counters:** Uptime, health checks passed/failed, HTTP server rebuilds, verified HTTP recoveries, and time since last verified recovery. Counters use RAM only, reset on reboot.
 
-### Runways
+## Install / build
 
-- Major airports from OurAirports (`large_airport`); all open runway strips in range (helipads excluded)
-- Teal runway lines with one ICAO label per airport (e.g. `KJFK`); toggle in the Wi‑Fi setup portal
-- Update the embedded list: `python3 scripts/build_large_airports.py`
+Clone or download this repository into a fresh folder. Required assets (`data/ui_font.vlw` and the six RGB332 background images) are included.
 
-### Aircraft
+- **PlatformIO (VS Code):** Open the project folder in VS Code with the PlatformIO extension installed, then run **PlatformIO: Build** (`Ctrl+Alt+B`) and **PlatformIO: Upload** (`Ctrl+Alt+U`) using the `esp32-c3-devkitm-1` (or `supermini`) environment.
+- **Windows batch scripts:** Run `BUILD.bat` to compile, or `UPLOAD.bat` to build and flash directly to a connected board.
 
-- **Inside the outer ring** — red heading triangle, magenta speed vector (clipped at the ring), callsign / type / altitude tags
-- **Outside the ring** (still within ADS-B fetch) — small **red dot on the screen rim** at the correct bearing (direction cue; not distance-accurate past the ring)
-- **Tags** — placed toward the **center**: west (left) → tag on the **right** of the symbol; east (right) → tag on the **left**
+## Troubleshooting
 
-As range decreases (or aircraft approach), targets move inward; beyond-ring dots become full symbols when they cross the outer ring.
+### Build fails: `ModuleNotFoundError: No module named 'intelhex'`
 
-### ADS-B
+This error comes from PlatformIO's `tool-esptoolpy` Python environment, **not from the Plane Radar firmware source**. It means the `intelhex` dependency is missing.
 
-- Source: `https://opendata.adsb.fi/api/v3/`
-- Fetch radius: `ui::radar::fetchRadiusKm()` — scales with the active preset to roughly the screen edge (so rim dots have data)
-- Poll interval: `kAdsbFetchIntervalMs` (5 s) in `config.h`
-- Ground aircraft hidden by default (`kAdsbShowGroundAircraft`)
+**Fix (Windows / VS Code):** Open a PowerShell terminal and run:
 
-## Configuration
-
-Edit **`include/config.h`** for hardware and behavior:
-
-| Area | Keys / notes |
-|------|----------------|
-| Portal | `kPortalApName`, `kPortalIp`, `kPortalHostname` / `kPortalHostUrl` (mDNS; needs `-DWM_MDNS` in `platformio.ini`) |
-| Wi‑Fi timing | connect attempts, reconnect grace, portal timeout (`0` = no timeout) |
-| BOOT | `kBootPin`, `kBootResetHoldMs`, `kBootTapMinMs` |
-| Display SPI | pins, `kDisplayInvert`, `kDisplayRgbOrder`, `kDisplaySpiWriteHz` |
-| Default location | `kDefaultRadarLat`, `kDefaultRadarLon` (until portal overrides) |
-| ADS-B | `kAdsbFetchIntervalMs`, `kAdsbShowGroundAircraft` |
-
-Range presets: `include/ui/radar_range.h` (`kRangePresets`).
-
-## Project layout
-
-```
-include/
-  config.h
-  hardware/
-    lgfx_config.hpp
-    display.h
-    display_font.h
-  data/
-    large_airports.h
-  ui/
-    radar_theme.h
-    radar_range.h
-    radar_display.h
-    runway_overlay.h
-    status_screens.h
-  services/
-    wifi_setup.h
-    radar_location.h
-    adsb_client.h
-data/
-  ui_font.vlw              — embedded smooth UI font (Noto Sans Bold)
-scripts/
-  build_large_airports.py
-src/
-  main.cpp
-  data/
-    large_airports_data.cpp
-  hardware/
-  ui/
-  services/
-```
-
-## Wiring (GC9A01 ↔ ESP32-C3 Super Mini)
-
-| Display | ESP32-C3 |
-|---------|----------|
-| VCC | 3V3 |
-| GND | GND |
-| RST | GPIO **0** |
-| CS | GPIO **1** |
-| DC | GPIO **10** |
-| SDA (MOSI) | GPIO **3** |
-| SCL (SCLK) | GPIO **4** |
-| BOOT (user) | GPIO **9** |
-
-## Build
-
-```bash
-pio run -t upload
-pio device monitor
-```
-
-- PlatformIO env: **`supermini`**
-- Serial: **115200** baud
-- USB CDC on boot enabled in `platformio.ini` for the Super Mini
-
-### Web-flashable release image
-
-Single `.bin` for [esptool-js](https://espressif.github.io/esptool-js/) and similar tools (ESP32-C3, 4 MB, flash at **0x0**):
-
-```bash
-chmod +x scripts/merge-firmware.sh   # once
-./scripts/merge-firmware.sh
-```
-
-Writes `release/plane-radar-merged.bin`. Skip rebuild if firmware is already built:
-
-```bash
-./scripts/merge-firmware.sh --no-build
-```
-
-Or via PlatformIO only (output: `.pio/build/supermini/firmware-merged.bin`):
-
-```bash
-pio run -e supermini
-pio run -t merge -e supermini
-```
-
-Put the board in download mode (hold **BOOT**, tap **RESET**), then flash with Chrome/Edge over USB.
-
-### CI and releases (GitHub Actions)
-
-| Workflow | When | Output |
-|----------|------|--------|
-| [Build](.github/workflows/build.yml) | Push / PR to `main` | Artifact `plane-radar-supermini` (merged + split `.bin` files, ~90 days) |
-| [Release](.github/workflows/release.yml) | Git tag `v*` (e.g. `v1.0.0`) | GitHub Release asset `plane-radar-v1.0.0.bin` + `.sha256` |
-
-To ship a version users can download:
-
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
-
-The release workflow builds firmware in CI and attaches the merged image to the release. Download from **Releases** on GitHub, then flash at **0x0** (ESP32-C3, 4 MB).
-
-## Dependencies
-
-- [LovyanGFX](https://github.com/lovyan03/LovyanGFX)
-- [WiFiManager](https://github.com/tzapu/WiFiManager)
-- [ArduinoJson](https://github.com/bblanchon/ArduinoJson)
+```powershell
+& "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" -m pip install intelhex
