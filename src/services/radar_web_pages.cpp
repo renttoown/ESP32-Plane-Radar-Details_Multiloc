@@ -114,7 +114,7 @@ const char kGeneralJs[] PROGMEM = R"rdr(
 const get=id=>document.getElementById(id);
 const msg=get('msg'),save=get('save'),rowsEl=get('loc_rows'),addBtn=get('add_loc'),countEl=get('loc_count');
 const MAX_LOCS=6;
-let slots=[],activeIdx=0;
+let slots=[],activeIdx=0,airportsCache=null;
 
 function parseSlots(encoded,fallbackLat,fallbackLon){
  const out=[];
@@ -130,6 +130,122 @@ function parseSlots(encoded,fallbackLat,fallbackLon){
   out.push({label:'HOME',lat:String(fallbackLat??''),lon:String(fallbackLon??'')});
  }
  return out;
+}
+
+const AIRPORT_GROUPS = [
+  {
+    label: 'Canada',
+    items: [
+      { iata: 'YYC', label: 'CALGARY INTL', lat: 51.1139, lon: -114.0203 },
+      { iata: 'YBW', label: 'SPRINGBANK', lat: 51.1025, lon: -114.3739 },
+      { iata: 'YEG', label: 'EDMONTON INTL', lat: 53.3097, lon: -113.5800 },
+      { iata: 'YVR', label: 'VANCOUVER INTL', lat: 49.1947, lon: -123.1792 },
+      { iata: 'YYJ', label: 'VICTORIA INTL', lat: 48.6469, lon: -123.4258 },
+      { iata: 'YLW', label: 'KELOWNA INTL', lat: 49.9561, lon: -119.3778 },
+      { iata: 'YWG', label: 'WINNIPEG INTL', lat: 49.9100, lon: -97.2399 },
+      { iata: 'YQR', label: 'REGINA INTL', lat: 50.4319, lon: -104.6658 },
+      { iata: 'YXE', label: 'SASKATOON INTL', lat: 52.1708, lon: -106.6997 },
+      { iata: 'YYZ', label: 'TORONTO PEARSON', lat: 43.6777, lon: -79.6248 },
+      { iata: 'YTZ', label: 'BILLY BISHOP YTZ', lat: 43.6275, lon: -79.3962 },
+      { iata: 'YOW', label: 'OTTAWA INTL', lat: 45.3225, lon: -75.6692 },
+      { iata: 'YUL', label: 'MONTREAL TRUDEAU', lat: 45.4706, lon: -73.7408 },
+      { iata: 'YQB', label: 'QUEBEC CITY INTL', lat: 46.7911, lon: -71.3933 },
+      { iata: 'YHZ', label: 'HALIFAX STANFIELD', lat: 44.8808, lon: -63.5086 },
+      { iata: 'YFC', label: 'FREDERICTON INTL', lat: 45.8689, lon: -66.5372 },
+      { iata: 'YQM', label: 'GREATER MONCTON', lat: 46.1122, lon: -64.6786 },
+      { iata: 'YYG', label: 'CHARLOTTETOWN', lat: 46.2900, lon: -63.1211 },
+      { iata: 'YYT', label: 'ST JOHNS INTL', lat: 47.6186, lon: -52.7519 },
+      { iata: 'YXY', label: 'ERIK NIELSEN WHTH', lat: 60.7092, lon: -135.0672 },
+      { iata: 'YZF', label: 'YELLOWKNIFE', lat: 62.4628, lon: -114.4403 },
+      { iata: 'YFB', label: 'IQALUIT', lat: 63.7564, lon: -68.5558 }
+    ]
+  },
+  {
+    label: 'Europe',
+    items: [
+      { iata: 'LHR', label: 'LONDON HEATHROW', lat: 51.4700, lon: -0.4543 },
+      { iata: 'LGW', label: 'LONDON GATWICK', lat: 51.1537, lon: -0.1821 },
+      { iata: 'LCY', label: 'LONDON CITY', lat: 51.5053, lon: 0.0553 },
+      { iata: 'LTN', label: 'LONDON LUTON', lat: 51.8747, lon: -0.3683 },
+      { iata: 'MAN', label: 'MANCHESTER', lat: 53.3537, lon: -2.2750 },
+      { iata: 'EDI', label: 'EDINBURGH', lat: 55.9508, lon: -3.3615 },
+      { iata: 'DUB', label: 'DUBLIN', lat: 53.4264, lon: -6.2499 },
+      { iata: 'AMS', label: 'AMSTERDAM SCHIPHOL', lat: 52.3105, lon: 4.7683 },
+      { iata: 'CDG', label: 'PARIS CDG', lat: 49.0097, lon: 2.5479 },
+      { iata: 'FRA', label: 'FRANKFURT', lat: 50.0379, lon: 8.5622 },
+      { iata: 'MUC', label: 'MUNICH', lat: 48.3537, lon: 11.7750 },
+      { iata: 'ZRH', label: 'ZURICH', lat: 47.4582, lon: 8.5555 },
+      { iata: 'VIE', label: 'VIENNA', lat: 48.1103, lon: 16.5697 },
+      { iata: 'BRU', label: 'BRUSSELS', lat: 50.9014, lon: 4.4844 },
+      { iata: 'CPH', label: 'COPENHAGEN', lat: 55.6180, lon: 12.6508 },
+      { iata: 'OSL', label: 'OSLO GARDERMOEN', lat: 60.1976, lon: 11.1004 },
+      { iata: 'ARN', label: 'STOCKHOLM ARLANDA', lat: 59.6498, lon: 17.9238 },
+      { iata: 'HEL', label: 'HELSINKI VANTAA', lat: 60.3172, lon: 24.9633 },
+      { iata: 'KEF', label: 'KEFLAVIK REYKJAVIK', lat: 63.9850, lon: -22.6056 },
+      { iata: 'MAD', label: 'MADRID BARAJAS', lat: 40.4983, lon: -3.5676 },
+      { iata: 'BCN', label: 'BARCELONA EL PRAT', lat: 41.2974, lon: 2.0833 },
+      { iata: 'LIS', label: 'LISBON HUMBERTO DEL', lat: 38.7742, lon: -9.1342 },
+      { iata: 'FCO', label: 'ROME FIUMICINO', lat: 41.8003, lon: 12.2389 },
+      { iata: 'MXP', label: 'MILAN MALPENSA', lat: 45.6306, lon: 8.7281 },
+      { iata: 'PRG', label: 'PRAGUE VACLAV HVL', lat: 50.1008, lon: 14.2600 },
+      { iata: 'WAW', label: 'WARSAW CHOPIN', lat: 52.1657, lon: 20.9671 },
+      { iata: 'ATH', label: 'ATHENS INTL', lat: 37.9364, lon: 23.9445 },
+      { iata: 'IST', label: 'ISTANBUL INTL', lat: 41.2753, lon: 28.7519 }
+    ]
+  }
+];
+
+const OTHER_AIRPORTS = [
+  { iata: 'SEA', label: 'SEATTLE TACOMA', lat: 47.4502, lon: -122.3088 },
+  { iata: 'LAX', label: 'LOS ANGELES INTL', lat: 33.9416, lon: -118.4085 },
+  { iata: 'SFO', label: 'SAN FRANCISCO INTL', lat: 37.6213, lon: -122.3790 },
+  { iata: 'DEN', label: 'DENVER INTL', lat: 39.8561, lon: -104.6737 },
+  { iata: 'DFW', label: 'DALLAS FORT WORTH', lat: 32.8998, lon: -97.0403 },
+  { iata: 'ORD', label: 'CHICAGO OHARE', lat: 41.9742, lon: -87.9073 },
+  { iata: 'ATL', label: 'HARTSFIELD ATLANTA', lat: 33.6407, lon: -84.4277 },
+  { iata: 'JFK', label: 'NEW YORK JFK', lat: 40.6413, lon: -73.7781 },
+  { iata: 'BOS', label: 'BOSTON LOGAN', lat: 42.3656, lon: -71.0096 },
+  { iata: 'MIA', label: 'MIAMI INTL', lat: 25.7959, lon: -80.2870 },
+  { iata: 'MEX', label: 'MEXICO CITY INTL', lat: 19.4363, lon: -99.0721 },
+  { iata: 'DXB', label: 'DUBAI INTL', lat: 25.2532, lon: 55.3657 },
+  { iata: 'DOH', label: 'DOHA HAMAD INTL', lat: 25.2731, lon: 51.6081 },
+  { iata: 'HND', label: 'TOKYO HANEDA', lat: 35.5494, lon: 139.7798 },
+  { iata: 'SIN', label: 'SINGAPORE CHANGI', lat: 1.3644, lon: 103.9915 },
+  { iata: 'SYD', label: 'SYDNEY KINGSFORD', lat: -33.9399, lon: 151.1753 },
+  { iata: 'AKL', label: 'AUCKLAND INTL', lat: -37.0082, lon: 174.7850 }
+];
+
+async function ensureAirports() {
+  return { groups: AIRPORT_GROUPS, other: OTHER_AIRPORTS };
+}
+
+function appendAirportOption(parent, ap) {
+  const opt = document.createElement('option');
+  opt.value = JSON.stringify(ap);
+  const code = ap.iata || ap.icao || ap.ident || 'AP';
+  const name = ap.label || ap.name || ap.ident || '';
+  opt.textContent = code + (name ? ' - ' + name : '');
+  parent.appendChild(opt);
+}
+
+function populateAirportSelect(sel, data) {
+  (data.groups || []).forEach(grp => {
+    const og = document.createElement('optgroup');
+    og.label = grp.label;
+    (grp.items || []).forEach(ap => appendAirportOption(og, ap));
+    sel.appendChild(og);
+  });
+
+  const sep = document.createElement('option');
+  sep.value = '';
+  sep.disabled = true;
+  sep.textContent = '──────────';
+  sel.appendChild(sep);
+
+  const otherOg = document.createElement('optgroup');
+  otherOg.label = 'All other airports';
+  (data.other || []).forEach(ap => appendAirportOption(otherOg, ap));
+  sel.appendChild(otherOg);
 }
 
 function renderLocations(){
@@ -155,6 +271,13 @@ function renderLocations(){
   }
   card.appendChild(head);
 
+  const lAp=document.createElement('label');lAp.textContent='Airport preset';
+  const selAp=document.createElement('select');
+  const defOpt=document.createElement('option');defOpt.value='';defOpt.textContent='-- Pick an airport (optional) --';
+  selAp.appendChild(defOpt);
+  lAp.appendChild(selAp);
+  card.appendChild(lAp);
+
   const grid=document.createElement('div');grid.className='cols';
   const lLbl=document.createElement('label');lLbl.textContent='Label (max 15)';
   const inLbl=document.createElement('input');inLbl.type='text';inLbl.maxLength=15;inLbl.placeholder='e.g. CALGARY';inLbl.value=s.label;
@@ -170,6 +293,21 @@ function renderLocations(){
   const inLat=document.createElement('input');inLat.type='number';inLat.step='0.000001';inLat.min='-90';inLat.max='90';inLat.value=s.lat;
   inLat.oninput=()=>{s.lat=inLat.value;};
   lLat.appendChild(inLat);
+
+  selAp.onchange=()=>{
+   if(!selAp.value)return;
+   try{
+    const ap=JSON.parse(selAp.value);
+    const latVal=ap.lat!==undefined?ap.lat:ap.latitude;
+    const lonVal=ap.lon!==undefined?ap.lon:(ap.lng!==undefined?ap.lng:ap.longitude);
+    if(latVal!==undefined){s.lat=String(latVal);inLat.value=s.lat;}
+    if(lonVal!==undefined){s.lon=String(lonVal);inLon.value=s.lon;}
+    const rawLbl=(ap.iata||ap.label||ap.name||ap.ident||'').replace(/[|"\\]/g,'').toUpperCase().slice(0,15);
+    if(rawLbl){s.label=rawLbl;inLbl.value=s.label;}
+   }catch(_){}
+  };
+
+  ensureAirports().then(list=>populateAirportSelect(selAp,list));
 
   grid.appendChild(lLbl);grid.appendChild(lLon);grid.appendChild(lLat);
   card.appendChild(grid);

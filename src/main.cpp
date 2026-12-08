@@ -1,6 +1,7 @@
-/**
+/*
  * Plane Radar — WiFi setup, radar UI, and flicker-free touch plane details
- * with live ADSBdb origin/destination route lookup and 6-location swipe switching.
+ * with live ADSBdb origin/destination route lookup, FlightAware QR codes,
+ * and 6-location swipe switching.
  */
 
 #include <Arduino.h>
@@ -16,18 +17,21 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cstdint>
 
 #include "config.h"
 #include "firmware_version.h"
 #include "hardware/display.h"
+#include "qrcodegen.h"
 #include "services/adsb_client.h"
+#include "services/airport_db.h"
 #include "services/radar_location.h"
 #include "services/wifi_setup.h"
 #include "ui/aircraft_altitude_units.h"
+#include "ui/airline_logos.h"
 #include "ui/radar_display.h"
 #include "ui/radar_range.h"
 #include "ui/status_screens.h"
-#include "services/airport_db.h"
 
 namespace {
 
@@ -91,6 +95,7 @@ unsigned long g_location_load_start_ms = 0;
 unsigned long g_location_prev_adsb_ms = 0;
 
 ScreenView g_current_view = ScreenView::kRadar;
+bool g_detail_qr_mode = false;
 int g_selected_plane_idx = 0;
 unsigned long g_last_detail_adsb_ms = 0;
 
@@ -106,6 +111,8 @@ bool g_was_wifi_paused = false;
 // Touch gesture tracking
 bool g_is_touching = false;
 bool g_long_press_handled = false;
+int g_last_wifi_reset_rem_sec = -1;
+bool g_wifi_reset_countdown_active = false;
 uint16_t g_touch_start_x = 0;
 uint16_t g_touch_start_y = 0;
 uint16_t g_touch_last_x = 0;
@@ -193,6 +200,7 @@ void fetchRouteFromAdsbdb(const char* callsign) {
 
   WiFiClientSecure client;
   client.setInsecure();
+  client.setHandshakeTimeout(5);
   client.setTimeout(4000);
 
   HTTPClient http;
@@ -200,15 +208,30 @@ void fetchRouteFromAdsbdb(const char* callsign) {
   snprintf(url, sizeof(url), "https://api.adsbdb.com/v0/callsign/%s", clean_cs);
 
   if (!http.begin(client, url)) {
+    Serial.printf("ADSBdb [%s] -> http.begin failed (free heap: %u)\r\n",
+                  clean_cs, static_cast<unsigned>(ESP.getFreeHeap()));
     storeCachedRoute(callsign, "Route N/A", "");
     return;
   }
 
+  http.addHeader("User-Agent", "PlaneRadar-ESP32/1.0");
   http.setTimeout(4000);
   const int code = http.GET();
+  Serial.printf("ADSBdb [%s] -> HTTP %d (free heap: %u)\r\n",
+                clean_cs, code, static_cast<unsigned>(ESP.getFreeHeap()));
+
   if (code == 200) {
+    // Filter only the needed fields so ArduinoJson uses minimal heap on ESP32-C3
+    JsonDocument filter;
+    filter["response"]["flightroute"]["origin"]["iata_code"] = true;
+    filter["response"]["flightroute"]["origin"]["icao_code"] = true;
+    filter["response"]["flightroute"]["destination"]["iata_code"] = true;
+    filter["response"]["flightroute"]["destination"]["icao_code"] = true;
+    filter["response"]["flightroute"]["airline"]["name"] = true;
+
     JsonDocument doc;
-    const DeserializationError err = deserializeJson(doc, http.getString());
+    const DeserializationError err =
+        deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter));
     if (!err) {
       JsonObject fr = doc["response"]["flightroute"];
       const char* orig = fr["origin"]["iata_code"] | (fr["origin"]["icao_code"] | "");
@@ -223,6 +246,7 @@ void fetchRouteFromAdsbdb(const char* callsign) {
       }
       storeCachedRoute(callsign, route_buf, air_name);
     } else {
+      Serial.printf("ADSBdb [%s] -> JSON error: %s\r\n", clean_cs, err.c_str());
       storeCachedRoute(callsign, "Route N/A", "");
     }
   } else {
@@ -309,6 +333,105 @@ void drawCenteredLine(const char* text, int y, uint8_t font, uint8_t size,
   tft.setTextFont(1);
 }
 
+const uint8_t* findAirlineLogo(const char* callsign) {
+  if (!callsign || !isCommercialCallsign(callsign)) {
+    return nullptr;
+  }
+  for (const auto& entry : kAirlineLogos) {
+    if (std::strncmp(callsign, entry.icao, 3) == 0) {
+      return entry.bitmap;
+    }
+  }
+  return nullptr;
+}
+
+void drawLogo20x20(int x, int y, const uint8_t* bitmap, uint16_t fg, uint16_t bg) {
+  tft.fillRect(x, y, 20, 20, bg);
+  if (!bitmap) {
+    return;
+  }
+  for (int row = 0; row < 20; ++row) {
+    for (int col = 0; col < 20; ++col) {
+      const int bit_index = row * 20 + col;
+      const uint8_t byte_val = pgm_read_byte(&bitmap[bit_index / 8]);
+      const uint8_t mask = static_cast<uint8_t>(0x80U >> (bit_index % 8));
+      if ((byte_val & mask) != 0) {
+        tft.drawPixel(x + col, y + row, fg);
+      }
+    }
+  }
+}
+
+void buildFlightAwareUrl(const services::adsb::Aircraft& ac,
+                         char* out, size_t out_len) {
+  char clean_id[12] = {0};
+  const char* raw_id = (ac.callsign[0] != '\0') ? ac.callsign
+                       : (ac.registration[0] != '\0') ? ac.registration
+                                                      : ac.hex;
+  size_t len = 0;
+  for (size_t i = 0; i < sizeof(clean_id) - 1 && raw_id[i] != '\0'; ++i) {
+    if (!std::isspace(static_cast<unsigned char>(raw_id[i]))) {
+      clean_id[len++] = raw_id[i];
+    }
+  }
+  clean_id[len] = '\0';
+  snprintf(out, out_len, "https://www.flightaware.com/live/flight/%s", clean_id);
+}
+
+void drawFlightAwareQrCard(const services::adsb::Aircraft& ac) {
+  const uint16_t kBgColor = tft.color565(8, 18, 36);
+  const uint16_t kAccentColor = tft.color565(0, 220, 180);
+
+  char url[96];
+  buildFlightAwareUrl(ac, url, sizeof(url));
+
+  static uint8_t qr_buf[qrcodegen_BUFFER_LEN_MAX];
+  static uint8_t temp_buf[qrcodegen_BUFFER_LEN_MAX];
+  const bool ok = qrcodegen_encodeText(
+      url, temp_buf, qr_buf, qrcodegen_Ecc_LOW,
+      qrcodegen_VERSION_MIN, 10,
+      qrcodegen_Mask_AUTO, true);
+
+  tft.startWrite();
+  tft.fillScreen(kBgColor);
+
+  const char* label = (ac.callsign[0] != '\0') ? ac.callsign : ac.hex;
+  drawCenteredLine(label, 16, 2, 1, TFT_WHITE, kBgColor, 160);
+  drawCenteredLine("FlightAware", 34, 1, 1, kAccentColor, kBgColor, 140);
+
+  if (!ok) {
+    drawCenteredLine("QR Encode Error", 112, 2, 1, TFT_ORANGE, kBgColor, 180);
+    drawCenteredLine("Tap: Card | Hold: Exit", 214, 1, 1, TFT_LIGHTGREY, kBgColor, 180);
+    tft.endWrite();
+    return;
+  }
+
+  const int size = qrcodegen_getSize(qr_buf);
+  const int max_box = 148;
+  const int scale = std::max(1, max_box / size);
+  const int qr_px = size * scale;
+  const int pad = 6;
+  const int box_size = qr_px + pad * 2;
+  const int box_x = (240 - box_size) / 2;
+  const int box_y = 48;
+
+  tft.fillRect(box_x, box_y, box_size, box_size, TFT_WHITE);
+  const int origin_x = box_x + pad;
+  const int origin_y = box_y + pad;
+
+  for (int y = 0; y < size; ++y) {
+    for (int x = 0; x < size; ++x) {
+      if (qrcodegen_getModule(qr_buf, x, y)) {
+        tft.fillRect(origin_x + x * scale, origin_y + y * scale,
+                     scale, scale, TFT_BLACK);
+      }
+    }
+  }
+
+  drawCenteredLine("Tap: Card | Hold: Exit", 216, 1, 1, TFT_LIGHTGREY, kBgColor, 180);
+  tft.endWrite();
+}
+
 void drawSelectedPlaneCard(bool full_clear) {
   refreshSortedPlanes();
   g_last_detail_adsb_ms = services::adsb::lastUpdateMs();
@@ -326,7 +449,7 @@ void drawSelectedPlaneCard(bool full_clear) {
 
   if (g_sorted_count == 0) {
     drawCenteredLine("No Aircraft", 108, 2, 1, TFT_WHITE, kBgColor, 140);
-    drawCenteredLine("Tap to return", 142, 1, 1, TFT_LIGHTGREY, kBgColor, 120);
+    drawCenteredLine("Hold to exit", 142, 1, 1, TFT_LIGHTGREY, kBgColor, 120);
     tft.endWrite();
     return;
   }
@@ -361,11 +484,18 @@ void drawSelectedPlaneCard(bool full_clear) {
                                    : TFT_LIGHTGREY;
   drawCenteredLine(route_str, 62, 1, 1, route_color, kBgColor, 160);
 
-  // 4. Airline / Operator Name
+  // 4. Airline / Operator Name + Optional 20x20 Logo
   const char* airline_str = (has_cached && cached.airline[0] != '\0')
                                 ? cached.airline
                                 : lookupLocalAirlineName(ac);
-  drawCenteredLine(airline_str, 77, 1, 1, kAccentColor, kBgColor, 180);
+  const uint8_t* logo_bmp = findAirlineLogo(ac.callsign);
+  if (logo_bmp != nullptr) {
+    drawLogo20x20(34, 67, logo_bmp, kAccentColor, kBgColor);
+    drawCenteredLine(airline_str, 77, 1, 1, kAccentColor, kBgColor, 140);
+  } else {
+    drawLogo20x20(34, 67, nullptr, kAccentColor, kBgColor);
+    drawCenteredLine(airline_str, 77, 1, 1, kAccentColor, kBgColor, 180);
+  }
 
   // 5. Aircraft Model + Tail Registration + Hex
   char model_buf[36];
@@ -412,10 +542,33 @@ void drawSelectedPlaneCard(bool full_clear) {
 
   if (full_clear) {
     tft.drawFastHLine(46, 170, 148, kRingColor);
-    drawCenteredLine("< Swipe | Tap Exit >", 190, 1, 1, TFT_LIGHTGREY, kBgColor, 140);
+    drawCenteredLine("Swipe | Tap: QR | Hold: Exit", 190, 1, 1,
+                     TFT_LIGHTGREY, kBgColor, 185);
   }
 
   tft.endWrite();
+}
+
+void renderActivePlaneDetail(bool full_clear) {
+  refreshSortedPlanes();
+  if (g_sorted_count == 0) {
+    g_detail_qr_mode = false;
+    drawSelectedPlaneCard(full_clear);
+    return;
+  }
+  if (g_detail_qr_mode) {
+    drawFlightAwareQrCard(g_sorted_planes[g_selected_plane_idx].data);
+  } else {
+    drawSelectedPlaneCard(full_clear);
+  }
+}
+
+void exitToRadar() {
+  g_detail_qr_mode = false;
+  g_current_view = ScreenView::kRadar;
+  ui::radarDisplayInvalidateSlowLayer();
+  ui::radarDisplayDraw();
+  g_last_redraw_ms = millis();
 }
 
 void drawAirportFrequenciesCard() {
@@ -483,8 +636,10 @@ void showRadarIfConnected() {
   }
   if (g_current_view == ScreenView::kRadar) {
     ui::radarDisplayDraw();
+  } else if (g_current_view == ScreenView::kPlaneDetail) {
+    renderActivePlaneDetail(true);
   } else {
-    drawSelectedPlaneCard(true);
+    drawAirportFrequenciesCard();
   }
   g_last_redraw_ms = millis();
   g_radar_visible = true;
@@ -518,6 +673,8 @@ void handleTouchGestures() {
   if (touched_now && !g_is_touching) {
     g_is_touching = true;
     g_long_press_handled = false;
+    g_wifi_reset_countdown_active = false;
+    g_last_wifi_reset_rem_sec = -1;
     g_touch_start_x = g_touch_last_x = tx;
     g_touch_start_y = g_touch_last_y = ty;
     g_touch_start_ms = millis();
@@ -529,30 +686,48 @@ void handleTouchGestures() {
     const int dy = abs(static_cast<int>(g_touch_last_y) - static_cast<int>(g_touch_start_y));
     const unsigned long held_ms = millis() - g_touch_start_ms;
 
-    if (g_current_view == ScreenView::kRadar &&
-        dx < kSwipeThresholdPx && dy < kSwipeThresholdPx) {
-      if (g_touch_start_y >= kBottomBezelTouchMinY) {
-        // Bottom bezel hold: 5-second Wi-Fi reset with live countdown
-        if (held_ms >= 1000UL && held_ms < kWifiResetTouchHoldMs) {
-          static unsigned long last_countdown_draw_ms = 0;
-          if (millis() - last_countdown_draw_ms >= 250UL) {
-            last_countdown_draw_ms = millis();
-            const unsigned long rem_sec =
-                (kWifiResetTouchHoldMs - held_ms + 999UL) / 1000UL;
-            char banner[28];
-            snprintf(banner, sizeof(banner), "Wi-Fi Reset in %lus", rem_sec);
-            tft.startWrite();
-            drawCenteredLine(banner, 188, 1, 1, TFT_ORANGE, TFT_BLACK, 130);
-            tft.endWrite();
+    if (dx < kSwipeThresholdPx && dy < kSwipeThresholdPx) {
+      if (g_current_view == ScreenView::kRadar) {
+        if (g_touch_start_y >= kBottomBezelTouchMinY) {
+          // Bottom bezel hold: 5-second Wi-Fi reset with centered, non-flickering countdown
+          if (held_ms >= 1000UL && held_ms < kWifiResetTouchHoldMs) {
+            g_wifi_reset_countdown_active = true;
+            const int rem_sec =
+                static_cast<int>((kWifiResetTouchHoldMs - held_ms + 999UL) / 1000UL);
+            if (rem_sec != g_last_wifi_reset_rem_sec) {
+              g_last_wifi_reset_rem_sec = rem_sec;
+              char banner[28];
+              snprintf(banner, sizeof(banner), "Wi-Fi Reset in %ds", rem_sec);
+
+              const uint16_t kBoxBg = tft.color565(28, 10, 10);
+              const int box_w = 186;
+              const int box_h = 34;
+              const int box_x = 120 - (box_w / 2);
+              const int box_y = 120 - (box_h / 2);
+
+              tft.startWrite();
+              tft.fillRect(box_x, box_y, box_w, box_h, kBoxBg);
+              tft.drawRect(box_x, box_y, box_w, box_h, TFT_ORANGE);
+              drawCenteredLine(banner, 120, 1, 1, TFT_ORANGE, kBoxBg, box_w - 8);
+              tft.endWrite();
+            }
+          } else if (!g_long_press_handled && held_ms >= kWifiResetTouchHoldMs) {
+            g_wifi_reset_countdown_active = false;
+            g_last_wifi_reset_rem_sec = -1;
+            g_long_press_handled = true;
+            wifiForgetAllAndOpenPortal();
           }
-        } else if (!g_long_press_handled && held_ms >= kWifiResetTouchHoldMs) {
+        } else if (!g_long_press_handled && held_ms >= kLongPressMs) {
+          // Anywhere else on radar: 0.6s hold cycles radar range
           g_long_press_handled = true;
-          wifiForgetAllAndOpenPortal();
+          onRangeTap();
         }
-      } else if (!g_long_press_handled && held_ms >= kLongPressMs) {
-        // Anywhere else on radar: 0.6s hold cycles radar range
-        g_long_press_handled = true;
-        onRangeTap();
+      } else if (g_current_view == ScreenView::kPlaneDetail) {
+        // Hold on Plane Detail or QR card: exit back to radar
+        if (!g_long_press_handled && held_ms >= kLongPressMs) {
+          g_long_press_handled = true;
+          exitToRadar();
+        }
       }
     }
   } else if (!touched_now && g_is_touching) {
@@ -564,12 +739,17 @@ void handleTouchGestures() {
     if (g_current_view == ScreenView::kRadar &&
         g_touch_start_y >= kBottomBezelTouchMinY &&
         duration >= 1000UL && !g_long_press_handled) {
+      g_wifi_reset_countdown_active = false;
+      g_last_wifi_reset_rem_sec = -1;
       ui::radarDisplayInvalidateSlowLayer();
       ui::radarDisplayDraw();
       g_last_redraw_ms = millis();
       g_is_touching = false;
       return;
     }
+
+    g_wifi_reset_countdown_active = false;
+    g_last_wifi_reset_rem_sec = -1;
 
     if (!g_long_press_handled && duration >= 30) {
       if (g_current_view == ScreenView::kRadar &&
@@ -596,9 +776,10 @@ void handleTouchGestures() {
           ui::radarDisplayDraw();
           g_last_redraw_ms = millis();
         }
-      } else if (abs(delta_x) >= kSwipeThresholdPx) {
-        // Swipe Left / Right on Detail Card: cycle aircraft
-        if (g_current_view == ScreenView::kPlaneDetail && g_sorted_count > 0) {
+      } else if (g_current_view == ScreenView::kPlaneDetail &&
+                 abs(delta_x) >= kSwipeThresholdPx && abs(delta_x) > abs(delta_y)) {
+        // Swipe Left / Right on Plane Detail (or QR screen): cycle aircraft & show detail card
+        if (g_sorted_count > 0) {
           if (delta_x < 0) {
             g_selected_plane_idx =
                 (g_selected_plane_idx + 1) % static_cast<int>(g_sorted_count);
@@ -607,7 +788,9 @@ void handleTouchGestures() {
                 (g_selected_plane_idx - 1 + static_cast<int>(g_sorted_count)) %
                 static_cast<int>(g_sorted_count);
           }
-          drawSelectedPlaneCard(false);
+          const bool was_qr = g_detail_qr_mode;
+          g_detail_qr_mode = false;
+          drawSelectedPlaneCard(was_qr);
           g_last_redraw_ms = millis();
         }
       } else {
@@ -623,17 +806,20 @@ void handleTouchGestures() {
             refreshSortedPlanes();
             if (g_sorted_count > 0) {
               g_selected_plane_idx = 0;
+              g_detail_qr_mode = false;
               g_current_view = ScreenView::kPlaneDetail;
               drawSelectedPlaneCard(true);
               g_last_redraw_ms = millis();
             }
           }
-        } else {
-          // Tap on Plane Detail or Airport Frequencies card -> return to Radar
-          g_current_view = ScreenView::kRadar;
-          ui::radarDisplayInvalidateSlowLayer();
-          ui::radarDisplayDraw();
+        } else if (g_current_view == ScreenView::kPlaneDetail) {
+          // Tap on Plane Detail <-> toggle FlightAware QR screen
+          g_detail_qr_mode = !g_detail_qr_mode;
+          renderActivePlaneDetail(true);
           g_last_redraw_ms = millis();
+        } else {
+          // Tap on Airport Frequencies card -> return to Radar
+          exitToRadar();
         }
       }
     }
@@ -779,12 +965,13 @@ void loop() {
     g_wifi_down_since = 0;
     if (!g_radar_visible) {
       showRadarIfConnected();
-    } else if (g_current_view == ScreenView::kRadar) {
+    } else if (g_current_view == ScreenView::kRadar && !g_wifi_reset_countdown_active) {
       if (millis() - g_last_redraw_ms >= ui::radar::redrawIntervalMs() &&
           !wifiDisplayYieldForWeb()) {
         const uint32_t interval_ms = ui::radar::redrawIntervalMs();
         const uint32_t frame_started = millis();
         ui::radarDisplayRefreshAircraft();
+        ui::radarDisplayDraw();
         if (g_location_loading) {
           if (services::adsb::lastUpdateMs() != g_location_prev_adsb_ms) {
             g_location_loading = false;
@@ -809,7 +996,10 @@ void loop() {
            g_route_updated_flag.load(std::memory_order_acquire)) &&
           !wifiDisplayYieldForWeb()) {
         g_route_updated_flag.store(false, std::memory_order_release);
-        drawSelectedPlaneCard(false);
+        g_last_detail_adsb_ms = latest_adsb;
+        if (!g_detail_qr_mode) {
+          drawSelectedPlaneCard(false);
+        }
       }
     }
   }

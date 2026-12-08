@@ -6,7 +6,7 @@ This is an independently customized firmware branch, **not an official release**
 
 ## What's Added in This Fork
 
-- **Multi-Location Presets (Up to 6 Cities):** Save up to 6 named locations (label, latitude, and longitude) in persistent NVS flash via the **General** web configuration page, with a radio selector to choose the active city on boot.
+- **Multi-Location Presets & Airport Quick-Picker (Up to 6 Cities):** Save up to 6 named locations (label, latitude, and longitude) in persistent NVS flash via the **General** web configuration page, with a radio selector to choose the active city on boot and a built-in **Airport preset** dropdown (grouped into **Canada**, **Europe**, and **All other airports**) that auto-fills coordinates and labels with zero extra HTTP requests.
 - **Vertical Swipe Location Switching:** Swipe **up** or **down** on the round radar screen to cycle through saved locations on the fly, triggering an immediate ADS-B feed refresh without waiting for the 5-second polling interval.
 - **Curved Bezel Location Label:** Displays the active city name curved along the bottom edge of the circular radar bezel.
 - **Multi-Wi-Fi Storage & Smart Auto-Connect (Up to 5 Networks):** Automatically stores up to 5 Wi-Fi networks in NVS flash (`SSID` + password). On boot or reconnect, the board scans nearby networks and connects to the strongest saved network in range (home, office, or mobile hotspot), and lets you view or forget saved networks from the **Wi-Fi** web page.
@@ -47,9 +47,10 @@ Configure the radar from a browser using the General, Aircraft, Wi-Fi, and Statu
 ## Features
 
 - Live aircraft positions from [adsb.fi](https://adsb.fi/) approximately every 5 seconds via BearSSL HTTPS, plus on-demand flight route lookups from [adsbdb.com](https://www.adsbdb.com/).
-- Up to 6 saved location presets with on-device vertical swipe cycling and curved bottom-bezel label rendering.
+- Up to 6 saved location presets with a categorized airport dropdown (**Canada**, **Europe**, and **All other airports**), on-device vertical swipe cycling, and curved bottom-bezel label rendering.
 - Up to 5 saved Wi-Fi networks with RSSI-ranked auto-connect on boot, web management, and a 5-second bottom-bezel touch reset gesture.
 - Tap-to-inspect aircraft detail view with horizontal swipe navigation across nearby traffic.
+- Tap Aircraft Detail card to display a QR code which links to FlightAware to get more fight info
 - Six pre-rendered, antialiased radar grid styles: Original, Classic PPI with bearing ticks, Minimal, Polar, Dashed and Super Minimal.
 - Selectable green, red, amber, cyan, violet or white radar backgrounds. A brightness map is recolored with a small lookup table; only **one RGB332 framebuffer** is used.
 - Anti-aliased aircraft symbols, helicopter rings, screen-edge bearing dots, smooth historical phosphor trails, configurable trail fade curves, and adjustable additive position dots.
@@ -66,16 +67,18 @@ Configure the radar from a browser using the General, Aircraft, Wi-Fi, and Statu
 | --- | --- | --- |
 | **Swipe Up / Down** | Radar | Cycle forward/backward through saved locations (up to 6) |
 | **Hold Center / Upper Screen (0.6s)** or **Tap BOOT** | Radar | Cycle radar range (5 – 100 km) |
+| **Tap Center | Radar | Go to Aircraft Detail Cards |
+| **Tap Bottom Bezel (at the South marker) | Radar | Show airport frequency list |
 | **Hold Bottom Bezel / City Label (5s)** | Radar | Clear saved Wi-Fi networks (keeps saved cities) & open setup portal |
 | **Hold BOOT Button (20s)** | Any | Full factory reset (clears Wi-Fi, saved cities, and units) |
 
-
 ### Aircraft Detail Card
+
 | Gesture / Input | Screen | Action |
 | --- | --- | --- |
 | **Swipe Left / Right** | Aircraft Detail Card | Cycle through nearby aircraft sorted by distance |
-| **Tap** | Aircraft Detail Card | Return to radar view |
-
+| **Tap Center** | Aircraft Detail Card | Show QR code for FlightAware to get more details |
+| **Hold Center** | Aircraft Detail Card | Return to radar view |
 
 ## Hardware
 
@@ -103,12 +106,13 @@ Use a stable USB-C power supply. Wi-Fi transmit power is intentionally reduced; 
 - **Trail dots:** Separate anti-aliased, saturating-additive position markers at recorded fixes. Aircraft page sliders control dot spacing (every 1–8 stored samples, default 3) and diameter (2–7 px, default 4.5). Fixed-point rendering; no extra position-history buffer. `Show trail dots` toggles markers.
 - **Status counters:** Uptime, health checks passed/failed, HTTP server rebuilds, verified HTTP recoveries, and time since last verified recovery. Counters use RAM only, reset on reboot.
 
-## Install / build
+## Install / Build
 
 Clone or download this repository into a fresh folder. Required assets (`data/ui_font.vlw` and the six RGB332 background images) are included.
 
 - **PlatformIO (VS Code):** Open the project folder in VS Code with the PlatformIO extension installed, then run **PlatformIO: Build** (`Ctrl+Alt+B`) and **PlatformIO: Upload** (`Ctrl+Alt+U`) using the `esp32-c3-devkitm-1` (or `supermini`) environment.
 - **Windows batch scripts:** Run `BUILD.bat` to compile, or `UPLOAD.bat` to build and flash directly to a connected board.
+- **Prebuilt `.bin` output:** After building, PlatformIO outputs `firmware.bin` (plus `bootloader.bin` and `partitions.bin`) inside `.pio/build/<env_name>/` for GitHub Releases or web flashers.
 
 ## Troubleshooting
 
@@ -120,3 +124,4 @@ This error comes from PlatformIO's `tool-esptoolpy` Python environment, **not fr
 
 ```powershell
 & "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" -m pip install intelhex
+```

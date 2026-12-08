@@ -753,11 +753,11 @@ void bindRadarRoutes(WebServer& server) {
   server.on("/api/general", HTTP_GET, handleGeneralGet);
   server.on("/api/general", HTTP_POST, handleGeneralPost);
   server.on("/api/airports", HTTP_GET, []() {
-  const String q = s_current_http_server->hasArg("q") ? s_current_http_server->arg("q") : "";
-  char json[1100];
-  services::airport_db::searchJson(q.c_str(), json, sizeof(json), 8);
-  sendNoCache(200, "application/json", json, false);
-});
+    const String q = s_current_http_server->hasArg("q") ? s_current_http_server->arg("q") : "";
+    char json[1100];
+    services::airport_db::searchJson(q.c_str(), json, sizeof(json), 8);
+    sendNoCache(200, "application/json", json, false);
+  });
   server.on("/api/aircraft", HTTP_GET, handleAircraftGet);
   server.on("/api/aircraft", HTTP_POST, handleAircraftPost);
   server.on("/api/status", HTTP_GET, handleStatusGet);
@@ -777,10 +777,11 @@ bool consumeForceConfigPortal() {
   if (s_force_config_portal) {
     s_force_config_portal = false;
     Preferences prefs;
-    if (prefs.begin(kWifiPrefsNamespace, false)) {
-      prefs.remove(kPrefsForcePortalKey);
-      prefs.end();
+    if (!prefs.begin(kWifiPrefsNamespace, false)) {
+      return true;
     }
+    prefs.remove(kPrefsForcePortalKey);
+    prefs.end();
     return true;
   }
 
